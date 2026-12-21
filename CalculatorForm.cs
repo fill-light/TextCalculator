@@ -5,7 +5,6 @@ using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Text;
 using System.Windows.Forms;
-using System.Linq;
 
 namespace Calculator
 {
@@ -267,6 +266,7 @@ namespace Calculator
 
             // ── Events ────────────────────────────────────────
             rtbMain.KeyDown   += RtbMain_KeyDown;
+            rtbMain.TextChanged += RtbMain_TextChanged;
             this.KeyDown      += Form_KeyDown;
             btnHelp.Click     += (s, e) => new HelpForm(_uiFont).ShowDialog(this);
             btnVar.Click      += BtnVar_Click;
@@ -415,29 +415,7 @@ namespace Calculator
                 ProcessCurrentLine();
             }
 
-            // 변경 전
-            //rtbMain.KeyUp += RtbMain_KeyUp;
-
-            // 변경 후
-            rtbMain.TextChanged += RtbMain_TextChanged;
         }
-
-        //private void RtbMain_KeyUp(object sender, KeyEventArgs e)
-        //{
-        //    // 계산 키는 무시
-        //    if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.F12) return;
-
-        //    int pos = rtbMain.SelectionStart;
-        //    string text = rtbMain.Text;
-
-        //    // 커서 앞 마지막 단어 추출
-        //    int i = pos - 1;
-        //    while (i >= 0 && (char.IsLetterOrDigit(text[i]) || text[i] == '_'))
-        //        i--;
-        //    string lastWord = text.Substring(i + 1, pos - i - 1);
-
-        //    UpdateChips(lastWord);
-        //}
 
         private void RtbMain_TextChanged(object sender, EventArgs e)
         {
@@ -520,6 +498,42 @@ namespace Calculator
 
         private void SetStatus(string msg) => lblStatus.Text = "  " + msg;
 
+        // True only for a standalone imaginary unit ("i", "4i", "3 + 4i"),
+        // not for identifiers that merely contain the letter i (sin, pi, min...).
+        private static bool ContainsImaginaryUnit(string expr)
+        {
+            for (int k = 0; k < expr.Length; k++)
+            {
+                if (expr[k] != 'i') continue;
+                bool prevOk = k == 0 || char.IsDigit(expr[k - 1]) || expr[k - 1] == '.' ||
+                              expr[k - 1] == ' ' || expr[k - 1] == '(' || expr[k - 1] == '+' ||
+                              expr[k - 1] == '-' || expr[k - 1] == '*' || expr[k - 1] == '/' ||
+                              expr[k - 1] == ',' || expr[k - 1] == '=';
+                bool nextOk = k + 1 >= expr.Length ||
+                              (!char.IsLetterOrDigit(expr[k + 1]) && expr[k + 1] != '_');
+                if (prevOk && nextOk) return true;
+            }
+            return false;
+        }
+
+        // True when the expression mentions a variable holding a complex
+        // value, so "z * 2" stays complex even without a literal i.
+        private bool ReferencesComplexVariable(string expr)
+        {
+            int k = 0;
+            while (k < expr.Length)
+            {
+                if (char.IsLetter(expr[k]) || expr[k] == '_')
+                {
+                    int start = k;
+                    while (k < expr.Length && (char.IsLetterOrDigit(expr[k]) || expr[k] == '_')) k++;
+                    if (complexVars.ContainsKey(expr.Substring(start, k - start))) return true;
+                }
+                else k++;
+            }
+            return false;
+        }
+
         private string EvalLine(string line)
         {
             int eqIdx = line.IndexOf('=');
@@ -529,20 +543,24 @@ namespace Calculator
                 if (IsIdent(vn))
                 {
                     string expr = line.Substring(eqIdx + 1).Trim();
-                    if (expr.Contains("i"))
+                    if (ContainsImaginaryUnit(expr) || ReferencesComplexVariable(expr))
                     {
-                        try { var cv = EvalC(expr); complexVars[vn] = cv; return $"{vn} = {FmtC(cv)}"; }
-                        catch { }
+                        var cv = EvalC(expr);
+                        complexVars[vn] = cv;
+                        variables.Remove(vn);
+                        return $"{vn} = {FmtC(cv)}";
                     }
                     double v = Eval(expr);
                     variables[vn] = v;
+                    complexVars.Remove(vn);
                     return Fmt(v);
                 }
             }
-            if (line.Contains("i"))
+            if (ContainsImaginaryUnit(line) || ReferencesComplexVariable(line))
             {
-                try { var cv = EvalC(line); if (cv.Imaginary != 0) return FmtC(cv); }
-                catch { }
+                var cv = EvalC(line);
+                if (cv.Imaginary != 0) return FmtC(cv);
+                return Fmt(cv.Real);
             }
             return Fmt(Eval(line));
         }

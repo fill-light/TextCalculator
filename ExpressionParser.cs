@@ -20,6 +20,7 @@ namespace Calculator
         protected Dictionary<string, double> _vars;
         protected Dictionary<string, System.Numerics.Complex> _cvars;
         protected bool _degrees;
+        private static readonly Random _random = new Random();
 
         public ExpressionParser(string src, Dictionary<string, double> vars,
             Dictionary<string, System.Numerics.Complex> cvars, bool degrees)
@@ -62,12 +63,12 @@ namespace Calculator
 
         protected double ParseTerm()
         {
-            double left = ParsePower();
+            double left = ParseUnary();
             SkipWS();
             while (_pos < _src.Length && (_src[_pos] == '*' || _src[_pos] == '/' || _src[_pos] == '%'))
             {
                 char op = _src[_pos++];
-                double right = ParsePower();
+                double right = ParseUnary();
                 if (op == '*') left *= right;
                 else if (op == '/') left /= right;
                 else left = left % right;
@@ -78,7 +79,10 @@ namespace Calculator
 
         protected double ParsePower()
         {
-            double bas = ParseUnary();
+            // Right-associative: 2^3^2 == 2^(3^2). The exponent goes through
+            // ParseUnary so 2^-2 works, and the base is a primary so that
+            // -2^2 == -(2^2) (the sign is handled one level up).
+            double bas = ParsePrimary();
             SkipWS();
             if (_pos < _src.Length && _src[_pos] == '^')
             {
@@ -102,7 +106,7 @@ namespace Calculator
                 _pos++;
                 return ParseUnary();
             }
-            return ParsePrimary();
+            return ParsePower();
         }
 
         protected virtual double ParsePrimary()
@@ -130,7 +134,7 @@ namespace Calculator
                 var sb = new StringBuilder();
                 while (_pos < _src.Length && IsHexDigit(_src[_pos]))
                     sb.Append(_src[_pos++]);
-                return Convert.ToInt64(sb.ToString(), 16);
+                return PostfixOps(Convert.ToInt64(sb.ToString(), 16));
             }
 
             // Bin literal 0b...
@@ -141,19 +145,19 @@ namespace Calculator
                 var sb = new StringBuilder();
                 while (_pos < _src.Length && (_src[_pos] == '0' || _src[_pos] == '1'))
                     sb.Append(_src[_pos++]);
-                return Convert.ToInt64(sb.ToString(), 2);
+                return PostfixOps(Convert.ToInt64(sb.ToString(), 2));
             }
 
             // Number
             if (char.IsDigit(_src[_pos]) || (_src[_pos] == '.' && _pos + 1 < _src.Length && char.IsDigit(_src[_pos + 1])))
             {
-                return ParseNumber();
+                return PostfixOps(ParseNumber());
             }
 
             // Identifier or function
             if (char.IsLetter(_src[_pos]) || _src[_pos] == '_')
             {
-                return ParseIdentifierOrFunction();
+                return PostfixOps(ParseIdentifierOrFunction());
             }
 
             // Factorial shorthand: !(x)
@@ -170,7 +174,7 @@ namespace Calculator
                     if (_pos < _src.Length && _src[_pos] == ')') _pos++;
                 }
                 else val = ParsePrimary();
-                return Factorial((long)val);
+                return Factorial(val);
             }
 
             throw new Exception($"Unexpected character '{_src[_pos]}'");
@@ -182,7 +186,7 @@ namespace Calculator
             while (_pos < _src.Length && _src[_pos] == '!')
             {
                 _pos++;
-                val = Factorial((long)val);
+                val = Factorial(val);
                 SkipWS();
             }
             return val;
@@ -249,6 +253,25 @@ namespace Calculator
 
         protected double CallFunction(string name, List<double> args)
         {
+            int minArgs, maxArgs;
+            switch (name)
+            {
+                case "pow": case "sqrn": case "max": case "min":
+                    minArgs = maxArgs = 2; break;
+                case "atan": case "cpx":
+                    minArgs = 1; maxArgs = name == "cpx" ? 3 : 2; break;
+                case "sin": case "cos": case "tan": case "sinh": case "cosh":
+                case "tanh": case "asin": case "acos": case "ln": case "log":
+                case "exp": case "sqr": case "sqrt": case "abs": case "int":
+                case "rnd": case "re": case "im": case "norm": case "fact":
+                    minArgs = maxArgs = 1; break;
+                default:
+                    throw new Exception($"Unknown function: {name}");
+            }
+            if (args.Count < minArgs || args.Count > maxArgs)
+                throw new Exception(minArgs == maxArgs
+                    ? $"{name} expects {minArgs} argument(s), got {args.Count}"
+                    : $"{name} expects {minArgs}-{maxArgs} arguments, got {args.Count}");
             double a = args.Count > 0 ? args[0] : 0;
             double b = args.Count > 1 ? args[1] : 0;
             switch (name)
@@ -271,24 +294,25 @@ namespace Calculator
                 case "sqrn":  return Math.Pow(a, 1.0 / b);
                 case "abs":   return Math.Abs(a);
                 case "int":   return Math.Truncate(a);
-                case "rnd":   return new Random().NextDouble() * a;
+                case "rnd":   return _random.NextDouble() * a;
                 case "max":   return Math.Max(a, b);
                 case "min":   return Math.Min(a, b);
                 case "cpx":   return (a <= (args.Count > 2 ? args[2] : double.MaxValue) && a > b) ? 1 : 0;
                 case "re":    { if (_cvars.TryGetValue("_last", out var cv)) return cv.Real; return a; }
                 case "im":    { if (_cvars.TryGetValue("_last", out var cv)) return cv.Imaginary; return 0; }
                 case "norm":  { if (_cvars.TryGetValue("_last", out var cv)) return cv.Magnitude * cv.Magnitude; return a * a; }
-                case "fact":  return Factorial((long)a);
+                case "fact":  return Factorial(a);
                 default: throw new Exception($"Unknown function: {name}");
             }
         }
 
-        protected double Factorial(long n)
+        protected double Factorial(double x)
         {
-            if (n < 0) throw new Exception("Factorial of negative number");
-            if (n > 20) throw new Exception("Factorial too large");
+            if (x < 0) throw new Exception("Factorial of negative number");
+            if (x != Math.Truncate(x)) throw new Exception("Factorial requires an integer");
+            if (x > 170) throw new Exception("Factorial too large");
             double r = 1;
-            for (long i = 2; i <= n; i++) r *= i;
+            for (long i = 2; i <= (long)x; i++) r *= i;
             return r;
         }
 

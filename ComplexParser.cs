@@ -58,12 +58,12 @@ namespace Calculator
 
         private Complex ParseTerm()
         {
-            var left = ParsePower();
+            var left = ParseUnary();
             SkipWS();
             while (_pos < _src.Length && (_src[_pos] == '*' || _src[_pos] == '/' || _src[_pos] == '%'))
             {
                 char op = _src[_pos++];
-                var right = ParsePower();
+                var right = ParseUnary();
                 if (op == '*') left *= right;
                 else if (op == '/') left /= right;
                 else left = new Complex(left.Real % right.Real, 0);
@@ -74,7 +74,8 @@ namespace Calculator
 
         private Complex ParsePower()
         {
-            var bas = ParseUnary();
+            // Right-associative, matching ExpressionParser: -2^2 == -(2^2).
+            var bas = ParsePrimary();
             SkipWS();
             if (_pos < _src.Length && _src[_pos] == '^')
             {
@@ -90,7 +91,7 @@ namespace Calculator
             SkipWS();
             if (_pos < _src.Length && _src[_pos] == '-') { _pos++; return -ParseUnary(); }
             if (_pos < _src.Length && _src[_pos] == '+') { _pos++; return ParseUnary(); }
-            return ParsePrimary();
+            return ParsePower();
         }
 
         private Complex ParsePrimary()
@@ -185,6 +186,7 @@ namespace Calculator
 
         private double Deg2Rad(double x) => _degrees ? x * Math.PI / 180.0 : x;
         private double Rad2Deg(double x) => _degrees ? x * 180.0 / Math.PI : x;
+        private Complex ScaleAngle(Complex z) => _degrees ? z * (180.0 / Math.PI) : z;
 
         private Complex CallFunction(string name, List<Complex> args)
         {
@@ -199,9 +201,9 @@ namespace Calculator
                 case "sinh": return Complex.Sinh(a);
                 case "cosh": return Complex.Cosh(a);
                 case "tanh": return Complex.Tanh(a);
-                case "asin": return Complex.Asin(a);
-                case "acos": return Complex.Acos(a);
-                case "atan": return Complex.Atan(a);
+                case "asin": return ScaleAngle(Complex.Asin(a));
+                case "acos": return ScaleAngle(Complex.Acos(a));
+                case "atan": return ScaleAngle(Complex.Atan(a));
                 case "ln":   return Complex.Log(a);
                 case "log":  return Complex.Log10(a);
                 case "exp":  return Complex.Exp(a);
